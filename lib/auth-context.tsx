@@ -77,6 +77,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           code: error.code,
           userId: userId
         })
+
+        // If profile doesn't exist, that's okay - it might be created later
+        if (error.code === 'PGRST116') { // No rows returned
+          console.log('Profile does not exist yet for user:', userId)
+          setProfile(null)
+          setLoading(false)
+          return
+        }
+
         // If RLS blocks the query, try with service role for admin check
         if (error.message.includes('infinite recursion') || error.message.includes('policy')) {
           console.log('RLS policy issue detected, trying alternative approach...')

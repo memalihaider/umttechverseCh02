@@ -6,6 +6,9 @@
   "functions": {
     "app/**/*.ts": {
       "maxDuration": 30
+    },
+    "app/api/upload-receipt/route.ts": {
+      "maxDuration": 60
     }
   },
   "rewrites": [

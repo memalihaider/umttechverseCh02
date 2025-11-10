@@ -34,7 +34,8 @@ import {
   Home,
   BarChart3,
   Shield,
-  Lightbulb
+  Lightbulb,
+  Loader2
 } from 'lucide-react'
 
 type Registration = Database['public']['Tables']['registrations']['Row'] & {
@@ -108,7 +109,15 @@ export default function AdminPage() {
     teams: false,
     sponsors: false,
     content: false,
-    modules: false
+    modules: false,
+    operations: {
+      teamSubmit: false,
+      sponsorSubmit: false,
+      contentSubmit: false,
+      moduleSubmit: false,
+      registrationUpdate: false,
+      certificateGeneration: false
+    }
   })
   const [activeSection, setActiveSection] = useState('dashboard')
 
@@ -328,6 +337,8 @@ export default function AdminPage() {
   // Team CRUD functions
   const handleTeamSubmit = async (data: TeamForm) => {
     try {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, teamSubmit: true } }))
+
       const teamData = {
         name: data.name,
         title: data.title,
@@ -355,9 +366,12 @@ export default function AdminPage() {
       setTeamDialogOpen(false)
       setEditingTeam(null)
       teamForm.reset()
-      fetchAllData()
+      // Data will be updated via real-time subscription
     } catch (error) {
       console.error('Error saving team:', error)
+      alert('Failed to save team member. Please try again.')
+    } finally {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, teamSubmit: false } }))
     }
   }
 
@@ -391,6 +405,8 @@ export default function AdminPage() {
   // Sponsor CRUD functions
   const handleSponsorSubmit = async (data: SponsorForm) => {
     try {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, sponsorSubmit: true } }))
+
       console.log('Attempting to save sponsor with data:', data)
 
       if (editingSponsor) {
@@ -420,7 +436,7 @@ export default function AdminPage() {
       setSponsorDialogOpen(false)
       setEditingSponsor(null)
       sponsorForm.reset()
-      fetchAllData()
+      // Data will be updated via real-time subscription
     } catch (error) {
       console.error('Error saving sponsor:', error)
       console.error('Error details:', JSON.stringify(error, null, 2))
@@ -434,6 +450,8 @@ export default function AdminPage() {
       }
 
       alert(errorMessage)
+    } finally {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, sponsorSubmit: false } }))
     }
   }
 
@@ -468,6 +486,8 @@ export default function AdminPage() {
   // Content CRUD functions
   const handleContentSubmit = async (data: ContentForm) => {
     try {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, contentSubmit: true } }))
+
       if (editingContent) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const { error } = await (supabase as any)
@@ -485,9 +505,12 @@ export default function AdminPage() {
       setContentDialogOpen(false)
       setEditingContent(null)
       contentForm.reset()
-      fetchAllData()
+      // Data will be updated via real-time subscription
     } catch (error) {
       console.error('Error saving content:', error)
+      alert('Failed to save content. Please try again.')
+    } finally {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, contentSubmit: false } }))
     }
   }
 
@@ -522,6 +545,8 @@ export default function AdminPage() {
   // Module CRUD functions
   const handleModuleSubmit = async (data: ModuleForm) => {
     try {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, moduleSubmit: true } }))
+
       const moduleData: Database['public']['Tables']['modules']['Insert'] = {
         slug: data.slug,
         title: data.title,
@@ -551,9 +576,12 @@ export default function AdminPage() {
       setModuleDialogOpen(false)
       setEditingModule(null)
       moduleForm.reset()
-      fetchAllData()
+      // Data will be updated via real-time subscription
     } catch (error) {
       console.error('Error saving module:', error)
+      alert('Failed to save module. Please try again.')
+    } finally {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, moduleSubmit: false } }))
     }
   }
 
@@ -586,6 +614,8 @@ export default function AdminPage() {
 
   const updateRegistrationStatus = async (registrationId: number, status: 'approved' | 'rejected', rejectionReason?: string) => {
     try {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, registrationUpdate: true } }))
+
       // Update the registration status in the database
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase as any)
@@ -611,6 +641,10 @@ export default function AdminPage() {
 
       // Send appropriate email via API
       try {
+        // Note: Email is stored in Supabase auth, not in the users table
+        // For now, we'll skip email sending since we can't access auth.users from client
+        console.log('Email sending skipped - email not available in users table (stored in auth.users)')
+        /*
         const emailType = status === 'approved' ? 'payment_approved' : 'payment_rejected'
         const response = await fetch('/api/email', {
           method: 'POST',
@@ -630,6 +664,7 @@ export default function AdminPage() {
         if (!response.ok) {
           console.warn('Failed to send email notification')
         }
+        */
       } catch (emailError) {
         console.warn('Email sending failed:', emailError)
         // Don't fail the whole operation if email fails
@@ -640,6 +675,8 @@ export default function AdminPage() {
     } catch (error) {
       console.error('Error updating registration status:', error)
       alert('Failed to update registration status. Please try again.')
+    } finally {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, registrationUpdate: false } }))
     }
   }
 
@@ -658,6 +695,8 @@ export default function AdminPage() {
 
   const generateCertificate = async (registrationId: number) => {
     try {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, certificateGeneration: true } }))
+
       const response = await fetch('/api/generate-certificate', {
         method: 'POST',
         headers: {
@@ -679,6 +718,8 @@ export default function AdminPage() {
     } catch (error) {
       console.error('Certificate generation error:', error)
       alert(`Failed to generate certificate: ${error instanceof Error ? error.message : 'Unknown error'}`)
+    } finally {
+      setLoading(prev => ({ ...prev, operations: { ...prev.operations, certificateGeneration: false } }))
     }
   }
 
@@ -869,8 +910,16 @@ export default function AdminPage() {
                                 <Button
                                   size="sm"
                                   onClick={() => updateRegistrationStatus(registration.id, 'approved')}
+                                  disabled={loading.operations.registrationUpdate}
                                 >
-                                  Approve
+                                  {loading.operations.registrationUpdate ? (
+                                    <>
+                                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                      Processing...
+                                    </>
+                                  ) : (
+                                    'Approve'
+                                  )}
                                 </Button>
                                 <Button
                                   size="sm"
@@ -1104,8 +1153,17 @@ export default function AdminPage() {
                             >
                               Cancel
                             </Button>
-                            <Button type="submit">
-                              {editingModule ? 'Update' : 'Add'} Module
+                            <Button type="submit" disabled={loading.operations.moduleSubmit}>
+                              {loading.operations.moduleSubmit ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                  Saving...
+                                </>
+                              ) : (
+                                <>
+                                  {editingModule ? 'Update' : 'Add'} Module
+                                </>
+                              )}
                             </Button>
                           </div>
                         </form>
@@ -1333,8 +1391,17 @@ export default function AdminPage() {
                             >
                               Cancel
                             </Button>
-                            <Button type="submit">
-                              {editingContent ? 'Update' : 'Add'} Content
+                            <Button type="submit" disabled={loading.operations.contentSubmit}>
+                              {loading.operations.contentSubmit ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                  Saving...
+                                </>
+                              ) : (
+                                <>
+                                  {editingContent ? 'Update' : 'Add'} Content
+                                </>
+                              )}
                             </Button>
                           </div>
                         </form>
@@ -1551,8 +1618,17 @@ export default function AdminPage() {
                             >
                               Cancel
                             </Button>
-                            <Button type="submit">
-                              {editingTeam ? 'Update' : 'Add'} Team Member
+                            <Button type="submit" disabled={loading.operations.teamSubmit}>
+                              {loading.operations.teamSubmit ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                  Saving...
+                                </>
+                              ) : (
+                                <>
+                                  {editingTeam ? 'Update' : 'Add'} Team Member
+                                </>
+                              )}
                             </Button>
                           </div>
                         </form>
@@ -1760,8 +1836,17 @@ export default function AdminPage() {
                             >
                               Cancel
                             </Button>
-                            <Button type="submit">
-                              {editingSponsor ? 'Update' : 'Add'} Sponsor
+                            <Button type="submit" disabled={loading.operations.sponsorSubmit}>
+                              {loading.operations.sponsorSubmit ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                  Saving...
+                                </>
+                              ) : (
+                                <>
+                                  {editingSponsor ? 'Update' : 'Add'} Sponsor
+                                </>
+                              )}
                             </Button>
                           </div>
                         </form>
@@ -1901,8 +1986,16 @@ export default function AdminPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => generateCertificate(registration.id)}
+                                    disabled={loading.operations.certificateGeneration}
                                   >
-                                    Regenerate
+                                    {loading.operations.certificateGeneration ? (
+                                      <>
+                                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                        Generating...
+                                      </>
+                                    ) : (
+                                      'Regenerate'
+                                    )}
                                   </Button>
                                 </div>
                               ) : (
@@ -1910,8 +2003,16 @@ export default function AdminPage() {
                                   size="sm"
                                   variant="outline"
                                   onClick={() => generateCertificate(registration.id)}
+                                  disabled={loading.operations.certificateGeneration}
                                 >
-                                  Generate Certificate
+                                  {loading.operations.certificateGeneration ? (
+                                    <>
+                                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                      Generating...
+                                    </>
+                                  ) : (
+                                    'Generate Certificate'
+                                  )}
                                 </Button>
                               )}
                             </TableCell>
@@ -2116,9 +2217,16 @@ export default function AdminPage() {
                       setRejectionReason('')
                     }
                   }}
-                  disabled={!rejectionReason.trim()}
+                  disabled={!rejectionReason.trim() || loading.operations.registrationUpdate}
                 >
-                  Reject Registration
+                  {loading.operations.registrationUpdate ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Processing...
+                    </>
+                  ) : (
+                    'Reject Registration'
+                  )}
                 </Button>
               </div>
             </div>
@@ -2161,10 +2269,6 @@ export default function AdminPage() {
                         <p className="text-sm">{selectedRegistration.users?.full_name}</p>
                       </div>
                       <div>
-                        <label className="text-sm font-medium text-gray-500">Email</label>
-                        <p className="text-sm">{selectedRegistration.users?.email}</p>
-                      </div>
-                      <div>
                         <label className="text-sm font-medium text-gray-500">CNIC</label>
                         <p className="text-sm font-mono">{selectedRegistration.users?.cnic}</p>
                       </div>
@@ -2179,6 +2283,10 @@ export default function AdminPage() {
                       <div>
                         <label className="text-sm font-medium text-gray-500">Roll Number</label>
                         <p className="text-sm">{selectedRegistration.users?.roll_no || 'Not provided'}</p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium text-gray-500">Role</label>
+                        <p className="text-sm">{selectedRegistration.users?.role}</p>
                       </div>
                     </div>
                   </CardContent>
@@ -2329,8 +2437,16 @@ export default function AdminPage() {
                           updateRegistrationStatus(selectedRegistration.id, 'approved')
                           setDetailsDialogOpen(false)
                         }}
+                        disabled={loading.operations.registrationUpdate}
                       >
-                        Approve Registration
+                        {loading.operations.registrationUpdate ? (
+                          <>
+                            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                            Processing...
+                          </>
+                        ) : (
+                          'Approve Registration'
+                        )}
                       </Button>
                       <Button
                         variant="destructive"

@@ -17,7 +17,7 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth-context'
 import { Database } from '@/types/supabase'
 import { Badge } from '@/components/ui/badge'
-import { UserPlus, CreditCard, FileText, CheckCircle, AlertTriangle, Phone, IdCard, Mail, Building, Users, DollarSign } from 'lucide-react'
+import { UserPlus, CreditCard, FileText, CheckCircle, AlertTriangle, Phone, IdCard, Mail, Building, Users, DollarSign, Check, X } from 'lucide-react'
 
 type Module = Database['public']['Tables']['modules']['Row']
 
@@ -87,6 +87,9 @@ function RegisterFormContent() {
   const [uploadProgress, setUploadProgress] = useState('')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [showPaymentDialog, setShowPaymentDialog] = useState(false)
+  const [cnicChecking, setCnicChecking] = useState(false)
+  const [cnicAvailable, setCnicAvailable] = useState<boolean | null>(null)
+  const [cnicCheckTimeout, setCnicCheckTimeout] = useState<NodeJS.Timeout | null>(null)
 
   const form = useForm<RegistrationForm>({
     resolver: zodResolver(registrationSchema),
@@ -97,7 +100,7 @@ function RegisterFormContent() {
       rollNo: profile?.roll_no || '',
       university: profile?.university || '',
       email: user?.email || '',
-      teamMembers: [],
+      teamMembers: undefined, // Make it truly optional
       paymentAmount: 0,
     },
   })
@@ -139,12 +142,8 @@ function RegisterFormContent() {
         // Initialize team members array based on max team size to ensure all fields are controlled
         const maxTeamSize = module.team_size_max
         if (maxTeamSize > 1) {
-          const teamMembers = Array(maxTeamSize - 1).fill(null).map(() => ({
-            name: '',
-            email: '',
-            rollNo: '',
-          }))
-          form.setValue('teamMembers', teamMembers)
+          // Don't initialize with empty objects - let users add them optionally
+          form.setValue('teamMembers', [])
         }
 
         // Show payment dialog when module is selected
@@ -153,57 +152,81 @@ function RegisterFormContent() {
     }
   }, [watchedModuleId, modules, form])
 
-  const uploadToSupabaseStorage = async (file: File): Promise<string> => {
-    // Validate file size (5MB limit)
-    const maxSize = 5 * 1024 * 1024; // 5MB in bytes
-    if (file.size > maxSize) {
-      throw new Error('File size must be less than 5MB')
+  // CNIC availability checking
+  const checkCnicAvailability = async (cnic: string) => {
+    if (!cnic || !/^\d{5}-\d{7}-\d{1}$/.test(cnic)) {
+      setCnicAvailable(null)
+      return
     }
 
-    // Validate file type
-    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']
-    if (!allowedTypes.includes(file.type)) {
-      throw new Error('Please upload a valid image file (JPEG, PNG, GIF, or WebP)')
-    }
-
-    // Generate unique filename
-    const fileExt = file.name.split('.').pop()
-    const fileName = `payment-receipt-${Date.now()}-${Math.random().toString(36).substr(2, 9)}.${fileExt}`
-
-    console.log('Uploading to Supabase storage:', { fileName, fileSize: file.size, fileType: file.type })
-
+    setCnicChecking(true)
     try {
-      // Upload file to Supabase storage
-      const { data, error } = await supabase.storage
-        .from('payment-receipts')
-        .upload(fileName, file, {
-          cacheControl: '3600',
-          upsert: false
-        })
+      const response = await fetch('/api/check-cnic', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ cnic }),
+      })
 
-      if (error) {
-        console.error('Supabase storage upload error:', error)
-        throw new Error(`Upload failed: ${error.message}`)
+      if (!response.ok) {
+        throw new Error('Failed to check CNIC availability')
       }
 
-      // Get public URL
-      const { data: urlData } = supabase.storage
-        .from('payment-receipts')
-        .getPublicUrl(fileName)
-
-      if (!urlData.publicUrl) {
-        throw new Error('Upload completed but no public URL received')
-      }
-
-      console.log('Supabase storage upload success:', urlData.publicUrl)
-      return urlData.publicUrl
-
+      const result = await response.json()
+      setCnicAvailable(result.available)
     } catch (error) {
-      if (error instanceof Error) {
-        throw error
-      }
-      throw new Error('Network error during upload. Please check your connection and try again.')
+      console.error('CNIC check error:', error)
+      setCnicAvailable(null)
+    } finally {
+      setCnicChecking(false)
     }
+  }
+
+  // Debounced CNIC checking
+  useEffect(() => {
+    const watchedCnic = form.watch('cnic')
+
+    if (cnicCheckTimeout) {
+      clearTimeout(cnicCheckTimeout)
+    }
+
+    if (watchedCnic && /^\d{5}-\d{7}-\d{1}$/.test(watchedCnic)) {
+      const timeout = setTimeout(() => {
+        checkCnicAvailability(watchedCnic)
+      }, 500) // 500ms debounce
+
+      setCnicCheckTimeout(timeout)
+    } else {
+      setCnicAvailable(null)
+    }
+
+    return () => {
+      if (cnicCheckTimeout) {
+        clearTimeout(cnicCheckTimeout)
+      }
+    }
+  }, [form.watch('cnic')])
+
+  const uploadToSupabaseStorage = async (file: File): Promise<string> => {
+    console.log('Starting server-side upload for file:', file.name)
+
+    const formData = new FormData()
+    formData.append('file', file)
+
+    const response = await fetch('/api/upload-receipt', {
+      method: 'POST',
+      body: formData,
+    })
+
+    if (!response.ok) {
+      const errorData = await response.json()
+      throw new Error(errorData.details || errorData.error || 'Upload failed')
+    }
+
+    const result = await response.json()
+    console.log('Server-side upload successful:', result.url)
+    return result.url
   }
 
   const onSubmit = async (data: RegistrationForm) => {
@@ -212,12 +235,56 @@ function RegisterFormContent() {
       return
     }
 
+    // Check CNIC availability before proceeding
+    if (cnicAvailable === false) {
+      setSubmitError('This CNIC is already registered. Please use a different CNIC.')
+      return
+    }
+
+    if (cnicAvailable === null && /^\d{5}-\d{7}-\d{1}$/.test(data.cnic)) {
+      setSubmitError('Please wait while we verify your CNIC availability.')
+      return
+    }
+
     setLoading(true)
     setSubmitError('')
     setSubmitSuccess('')
     setUploadProgress('')
 
+    // Set a timeout for the entire operation (5 minutes for Vercel)
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 5 * 60 * 1000) // 5 minutes
+
     try {
+      // Check if user profile exists, create it if not
+      if (!profile) {
+        setUploadProgress('Setting up your profile...')
+        console.log('User profile not found, creating profile for user:', user.id)
+
+        const profileResponse = await fetch('/api/create-profile', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            userId: user.id,
+            fullName: data.fullName,
+            cnic: data.cnic,
+            phone: data.phone,
+            rollNo: data.rollNo,
+            university: data.university,
+          }),
+          signal: controller.signal,
+        })
+
+        if (!profileResponse.ok) {
+          const errorData = await profileResponse.json()
+          throw new Error(`Failed to create user profile: ${errorData.details || errorData.error}`)
+        }
+
+        console.log('User profile created successfully')
+      }
+
       let paymentProofUrl = null
 
       // Upload payment proof to Supabase storage if provided
@@ -279,9 +346,19 @@ function RegisterFormContent() {
 
     } catch (error: any) {
       console.error('Registration error:', error)
-      setSubmitError(error.message || 'Failed to submit registration')
+
+      // Handle different types of errors
+      if (error.name === 'AbortError') {
+        setSubmitError('Request timed out. Please try again.')
+      } else if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
+        setSubmitError('Network error. Please check your connection and try again.')
+      } else {
+        setSubmitError(error.message || 'Failed to submit registration')
+      }
+
       setUploadProgress('')
     } finally {
+      clearTimeout(timeoutId)
       setLoading(false)
     }
   }
@@ -326,28 +403,25 @@ function RegisterFormContent() {
         </div>
 
         <div className="min-h-screen flex items-center justify-center relative z-10">
-          <div className="group relative">
-            <div className="absolute inset-0 bg-linear-to-r from-purple-500/20 to-cyan-500/20 rounded-2xl blur-xl group-hover:blur-2xl transition-all duration-500 opacity-0 group-hover:opacity-100"></div>
-            <Card className="relative hover:shadow-2xl transition-all duration-500 hover:scale-105 group shadow-lg bg-slate-800/60 backdrop-blur-lg border border-slate-700 hover:border-cyan-400/60 rounded-2xl overflow-hidden">
-              <CardHeader className="text-center">
-                <div className="inline-flex items-center gap-2 bg-purple-500/20 backdrop-blur-sm border border-purple-400/30 rounded-full px-4 py-2 mb-4">
-                  <div className="w-2 h-2 bg-purple-400 rounded-full animate-pulse"></div>
-                  <Badge className="bg-transparent text-purple-300 border-0 text-sm font-medium">
-                    Authentication Required
-                  </Badge>
-                </div>
-                <CardTitle className="text-2xl text-white group-hover:text-cyan-300 transition-colors duration-300">Sign In Required</CardTitle>
-                <CardDescription className="text-slate-300">
-                  Please sign in to register for Techverse 2026.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="text-center">
-                <Button asChild className="bg-linear-to-r from-cyan-500 to-purple-600 hover:from-cyan-600 hover:to-purple-700 text-white px-8 py-3 shadow-xl hover:shadow-2xl transform hover:scale-105 transition-all duration-300 border border-cyan-400/50 hover:border-cyan-400/70">
-                  <a href="/auth/signin">Sign In to Register</a>
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
+          <Card className="w-full max-w-md bg-slate-800/90 backdrop-blur-lg border border-slate-700 shadow-2xl">
+            <CardHeader className="text-center">
+              <div className="inline-flex items-center gap-2 bg-purple-500/20 border border-purple-400/30 rounded-full px-4 py-2 mb-4">
+                <div className="w-2 h-2 bg-purple-400 rounded-full animate-pulse"></div>
+                <Badge className="bg-transparent text-purple-300 border-0 text-sm font-medium">
+                  Authentication Required
+                </Badge>
+              </div>
+              <CardTitle className="text-2xl text-white">Sign In Required</CardTitle>
+              <CardDescription className="text-slate-300">
+                Please sign in to register for Techverse 2026.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="text-center">
+              <Button asChild className="bg-linear-to-r from-cyan-500 to-purple-600 hover:from-cyan-600 hover:to-purple-700 text-white px-8 py-3 shadow-lg hover:shadow-xl transform hover:scale-105 transition-all duration-300 border border-cyan-400/50 hover:border-cyan-400/70">
+                <a href="/auth/signin">Sign In to Register</a>
+              </Button>
+            </CardContent>
+          </Card>
         </div>
       </div>
     )
@@ -442,21 +516,19 @@ function RegisterFormContent() {
       {/* Registration Form */}
       <section className="py-16 text-white relative">
         <div className="container mx-auto px-4 relative z-10 max-w-4xl">
-          <div className="group relative">
-            <div className="absolute inset-0 bg-linear-to-r from-cyan-500/20 to-purple-500/20 rounded-3xl blur-xl group-hover:blur-2xl transition-all duration-500 opacity-0 group-hover:opacity-100"></div>
-            <Card className="relative hover:shadow-2xl transition-all duration-500 hover:scale-[1.02] group shadow-lg bg-slate-800/60 backdrop-blur-lg border border-slate-700 hover:border-cyan-400/60 rounded-3xl overflow-hidden">
-              <CardHeader className="text-center pb-6">
-                <div className="inline-flex items-center gap-3 bg-slate-800/60 backdrop-blur-lg border border-slate-700 rounded-2xl px-6 py-4 mb-6">
-                  <UserPlus className="h-8 w-8 text-cyan-400" />
-                  <CardTitle className="text-3xl font-bold text-white">Register for Techverse 2026</CardTitle>
-                </div>
-                <CardDescription className="text-slate-300 text-lg">
-                  Fill out the form below to register for your chosen module and join Pakistan's premier technology event.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="px-8 pb-8">
-                <Form {...form}>
-                  <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
+          <Card className="bg-slate-800/90 backdrop-blur-lg border border-slate-700 shadow-2xl">
+            <CardHeader className="text-center pb-6">
+              <div className="inline-flex items-center gap-3 bg-slate-800/80 border border-slate-700 rounded-2xl px-6 py-4 mb-6">
+                <UserPlus className="h-8 w-8 text-cyan-400" />
+                <CardTitle className="text-3xl font-bold text-white">Register for Techverse 2026</CardTitle>
+              </div>
+              <CardDescription className="text-slate-300 text-lg">
+                Fill out the form below to register for your chosen module and join Pakistan's premier technology event.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="px-8 pb-8">
+              <Form {...form}>
+                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
                     {/* Personal Information */}
                     <div className="space-y-6">
                       <div className="flex items-center gap-3 mb-6">
@@ -492,18 +564,44 @@ function RegisterFormContent() {
                             <FormItem>
                               <FormLabel className="text-slate-300 font-medium">CNIC</FormLabel>
                               <FormControl>
-                                <Input
-                                  placeholder="36601-6608749-9"
-                                  className="bg-slate-700/50 border-slate-600 text-white placeholder:text-slate-400 focus:border-cyan-400 focus:ring-cyan-400"
-                                  {...field}
-                                  onChange={(e) => {
-                                    const formatted = formatCNIC(e.target.value)
-                                    field.onChange(formatted)
-                                  }}
-                                />
+                                <div className="relative">
+                                  <Input
+                                    placeholder="36601-6608749-9"
+                                    className="bg-slate-700/50 border-slate-600 text-white placeholder:text-slate-400 focus:border-cyan-400 focus:ring-cyan-400 pr-10"
+                                    {...field}
+                                    onChange={(e) => {
+                                      const formatted = formatCNIC(e.target.value)
+                                      field.onChange(formatted)
+                                    }}
+                                  />
+                                  {cnicChecking && (
+                                    <div className="absolute right-3 top-1/2 transform -translate-y-1/2">
+                                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-cyan-400"></div>
+                                    </div>
+                                  )}
+                                  {!cnicChecking && cnicAvailable !== null && /^\d{5}-\d{7}-\d{1}$/.test(field.value) && (
+                                    <div className="absolute right-3 top-1/2 transform -translate-y-1/2">
+                                      {cnicAvailable ? (
+                                        <Check className="h-4 w-4 text-green-400" />
+                                      ) : (
+                                        <X className="h-4 w-4 text-red-400" />
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                               </FormControl>
                               <FormDescription className="text-slate-400">
                                 Format: XXXXX-XXXXXXX-X (automatically formatted)
+                                {cnicAvailable === false && (
+                                  <span className="block text-red-400 font-medium">
+                                    This CNIC is already registered. Please use a different CNIC.
+                                  </span>
+                                )}
+                                {cnicAvailable === true && (
+                                  <span className="block text-green-400 font-medium">
+                                    CNIC is available for registration.
+                                  </span>
+                                )}
                               </FormDescription>
                               <FormMessage />
                             </FormItem>
@@ -631,11 +729,10 @@ function RegisterFormContent() {
                       />
 
                       {selectedModule && (
-                        <div className="group relative">
-                          <div className="absolute inset-0 bg-linear-to-r from-blue-500/20 to-purple-500/20 rounded-2xl blur-xl group-hover:blur-2xl transition-all duration-500 opacity-0 group-hover:opacity-100"></div>
-                          <div className="relative p-6 bg-slate-800/60 backdrop-blur-lg border border-slate-700 rounded-2xl hover:border-blue-400/60 transition-all duration-300">
-                            <h4 className="font-bold text-lg text-white mb-2 group-hover:text-blue-300 transition-colors duration-300">{selectedModule.title}</h4>
-                            <p className="text-slate-300 mb-3 group-hover:text-slate-200 transition-colors duration-300">{selectedModule.description}</p>
+                        <Card className="bg-slate-800/80 border border-slate-700">
+                          <CardContent className="p-6">
+                            <h4 className="font-bold text-lg text-white mb-2">{selectedModule.title}</h4>
+                            <p className="text-slate-300 mb-3">{selectedModule.description}</p>
                             <div className="flex items-center gap-4 text-sm">
                               <Badge className="bg-blue-500/20 text-blue-300 border border-blue-400/30">
                                 Team: {selectedModule.team_size_min} - {selectedModule.team_size_max} members
@@ -644,8 +741,8 @@ function RegisterFormContent() {
                                 Fee: Rs. {selectedModule.fee}
                               </Badge>
                             </div>
-                          </div>
-                        </div>
+                          </CardContent>
+                        </Card>
                       )}
                     </div>
 
@@ -706,18 +803,33 @@ function RegisterFormContent() {
                           <div className="w-10 h-10 bg-green-500/20 rounded-lg flex items-center justify-center">
                             <Users className="h-5 w-5 text-green-400" />
                           </div>
-                          <h3 className="text-xl font-bold text-white">Team Members</h3>
+                          <h3 className="text-xl font-bold text-white">Team Members (Optional)</h3>
                         </div>
                         <p className="text-slate-300">
-                          Add {selectedModule.team_size_min - 1} to {selectedModule.team_size_max - 1} team members
+                          You can add up to {selectedModule.team_size_max - 1} team members for this module. Team members are optional - you can register as an individual if you prefer.
                         </p>
 
                         <div className="space-y-4">
-                          {Array.from({ length: selectedModule.team_size_max - 1 }, (_, index) => (
-                            <div key={index} className="group relative">
-                              <div className="absolute inset-0 bg-linear-to-r from-green-500/20 to-blue-500/20 rounded-2xl blur-xl group-hover:blur-2xl transition-all duration-500 opacity-0 group-hover:opacity-100"></div>
-                              <div className="relative p-6 bg-slate-800/60 backdrop-blur-lg border border-slate-700 rounded-2xl hover:border-green-400/60 transition-all duration-300">
-                                <h4 className="font-semibold text-lg text-white mb-4 group-hover:text-green-300 transition-colors duration-300">Team Member {index + 1}</h4>
+                          {/* Show existing team members */}
+                          {form.watch('teamMembers')?.map((_, index) => (
+                            <Card key={index} className="bg-slate-800/80 border border-slate-700">
+                              <CardContent className="p-6">
+                                <div className="flex justify-between items-center mb-4">
+                                  <h4 className="font-semibold text-lg text-white">Team Member {index + 1}</h4>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="border-red-400/50 text-red-300 hover:bg-red-500/20 hover:text-red-200"
+                                    onClick={() => {
+                                      const currentMembers = form.getValues('teamMembers') || []
+                                      const newMembers = currentMembers.filter((_, i) => i !== index)
+                                      form.setValue('teamMembers', newMembers)
+                                    }}
+                                  >
+                                    Remove
+                                  </Button>
+                                </div>
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                   <FormField
                                     control={form.control}
@@ -772,9 +884,27 @@ function RegisterFormContent() {
                                     )}
                                   />
                                 </div>
-                              </div>
-                            </div>
+                              </CardContent>
+                            </Card>
                           ))}
+
+                          {/* Add team member button */}
+                          {(!form.watch('teamMembers') || (form.watch('teamMembers')?.length || 0) < selectedModule.team_size_max - 1) && (
+                            <div className="text-center">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="border-green-400/50 text-green-300 hover:bg-green-500/20 hover:text-green-200"
+                                onClick={() => {
+                                  const currentMembers = form.getValues('teamMembers') || []
+                                  form.setValue('teamMembers', [...currentMembers, { name: '', email: '', rollNo: '' }])
+                                }}
+                              >
+                                <UserPlus className="h-4 w-4 mr-2" />
+                                Add Team Member
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}
@@ -788,9 +918,8 @@ function RegisterFormContent() {
                         <h3 className="text-xl font-bold text-white">Payment Details</h3>
                       </div>
 
-                      <div className="group relative">
-                        <div className="absolute inset-0 bg-linear-to-r from-orange-500/20 to-red-500/20 rounded-2xl blur-xl group-hover:blur-2xl transition-all duration-500 opacity-0 group-hover:opacity-100"></div>
-                        <div className="relative p-6 bg-slate-800/60 backdrop-blur-lg border border-slate-700 rounded-2xl hover:border-orange-400/60 transition-all duration-300">
+                      <Card className="bg-slate-800/80 border border-slate-700">
+                        <CardContent className="p-6">
                           <div className="flex items-center justify-between mb-4">
                             <div className="flex items-center gap-2">
                               <AlertTriangle className="h-5 w-5 text-orange-400" />
@@ -806,11 +935,11 @@ function RegisterFormContent() {
                               View Bank Details
                             </Button>
                           </div>
-                          <p className="text-slate-300 group-hover:text-slate-200 transition-colors duration-300">
+                          <p className="text-slate-300">
                             Please transfer the exact amount to our bank account. Click "View Bank Details" to see the account information.
                           </p>
-                        </div>
-                      </div>
+                        </CardContent>
+                      </Card>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <FormField
@@ -851,18 +980,10 @@ function RegisterFormContent() {
                                   onChange={(e) => {
                                     const file = e.target.files?.[0]
                                     if (file) {
-                                      // Validate file size on selection
+                                      // Basic client-side validation
                                       const maxSize = 5 * 1024 * 1024; // 5MB
                                       if (file.size > maxSize) {
                                         setSubmitError('File size must be less than 5MB')
-                                        e.target.value = '' // Clear the input
-                                        return
-                                      }
-
-                                      // Validate file type
-                                      const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']
-                                      if (!allowedTypes.includes(file.type)) {
-                                        setSubmitError('Please select a valid image file (JPEG, PNG, GIF, or WebP)')
                                         e.target.value = '' // Clear the input
                                         return
                                       }
@@ -915,12 +1036,22 @@ function RegisterFormContent() {
                     <Button
                       type="submit"
                       className="w-full bg-linear-to-r from-cyan-500 to-purple-600 hover:from-cyan-600 hover:to-purple-700 text-white px-8 py-4 shadow-xl hover:shadow-2xl transform hover:scale-105 transition-all duration-300 border border-cyan-400/50 hover:border-cyan-400/70 text-lg font-semibold"
-                      disabled={loading}
+                      disabled={loading || cnicAvailable === false || (cnicAvailable === null && /^\d{5}-\d{7}-\d{1}$/.test(form.watch('cnic')))}
                     >
                       {loading ? (
                         <div className="flex items-center gap-2">
                           <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
                           Submitting Registration...
+                        </div>
+                      ) : cnicAvailable === false ? (
+                        <div className="flex items-center gap-2">
+                          <X className="h-5 w-5" />
+                          CNIC Already Registered
+                        </div>
+                      ) : cnicAvailable === null && /^\d{5}-\d{7}-\d{1}$/.test(form.watch('cnic')) ? (
+                        <div className="flex items-center gap-2">
+                          <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
+                          Checking CNIC...
                         </div>
                       ) : (
                         <div className="flex items-center gap-2">
@@ -933,7 +1064,6 @@ function RegisterFormContent() {
                 </Form>
               </CardContent>
             </Card>
-          </div>
         </div>
       </section>
     </div>

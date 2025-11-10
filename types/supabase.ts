@@ -249,7 +249,6 @@ export interface Database {
         Row: {
           id: string
           full_name: string
-          email: string
           cnic: string
           phone: string
           roll_no: string | null
@@ -261,7 +260,6 @@ export interface Database {
         Insert: {
           id: string
           full_name: string
-          email: string
           cnic: string
           phone: string
           roll_no?: string | null
@@ -273,7 +271,6 @@ export interface Database {
         Update: {
           id?: string
           full_name?: string
-          email?: string
           cnic?: string
           phone?: string
           roll_no?: string | null

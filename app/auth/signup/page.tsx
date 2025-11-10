@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { useForm } from 'react-hook-form'
@@ -14,6 +14,41 @@ import * as z from 'zod'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth-context'
 import { Eye, EyeOff } from 'lucide-react'
+
+// Input formatting functions
+const formatPhoneNumber = (value: string) => {
+  // Remove all non-digits
+  const digits = value.replace(/\D/g, '')
+
+  // If starts with 92, add + prefix
+  if (digits.startsWith('92') && digits.length >= 12) {
+    return `+92${digits.slice(2, 12)}`
+  }
+
+  // If starts with 0, replace with +92
+  if (digits.startsWith('0') && digits.length >= 11) {
+    return `+92${digits.slice(1, 11)}`
+  }
+
+  // If just digits starting with 3, add +92 prefix
+  if (digits.startsWith('3') && digits.length >= 10) {
+    return `+92${digits.slice(0, 10)}`
+  }
+
+  return value
+}
+
+const formatCNIC = (value: string) => {
+  // Remove all non-digits
+  const digits = value.replace(/\D/g, '')
+
+  // Format as XXXXX-XXXXXXX-X
+  if (digits.length >= 13) {
+    return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12, 13)}`
+  }
+
+  return value
+}
 
 const signUpSchema = z.object({
   fullName: z.string().min(2, 'Full name must be at least 2 characters'),
@@ -87,11 +122,14 @@ export default function SignUpPage() {
             phone: data.phone,
             roll_no: data.rollNo || null,
             university: data.university,
+            role: 'user',
           })
 
         if (profileError) {
           console.error('Profile creation error:', profileError)
-          // Don't throw here as the user account was created successfully
+          // Don't fail the entire signup if profile creation fails
+          // The user can complete their profile later
+          console.warn('Profile creation failed, but auth user was created successfully')
         }
 
         setSuccess('Account created successfully! Please check your email to verify your account.')
@@ -222,8 +260,18 @@ export default function SignUpPage() {
                     <FormItem>
                       <FormLabel>CNIC</FormLabel>
                       <FormControl>
-                        <Input placeholder="12345-1234567-1" {...field} />
+                        <Input
+                          placeholder="12345-1234567-1"
+                          {...field}
+                          onChange={(e) => {
+                            const formatted = formatCNIC(e.target.value)
+                            field.onChange(formatted)
+                          }}
+                        />
                       </FormControl>
+                      <FormDescription className="text-sm text-gray-500">
+                        Format: XXXXX-XXXXXXX-X (automatically formatted)
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -236,8 +284,18 @@ export default function SignUpPage() {
                     <FormItem>
                       <FormLabel>Phone Number</FormLabel>
                       <FormControl>
-                        <Input placeholder="+923001234567" {...field} />
+                        <Input
+                          placeholder="+923001234567"
+                          {...field}
+                          onChange={(e) => {
+                            const formatted = formatPhoneNumber(e.target.value)
+                            field.onChange(formatted)
+                          }}
+                        />
                       </FormControl>
+                      <FormDescription className="text-sm text-gray-500">
+                        Format: +92XXXXXXXXXX (automatically formatted)
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
