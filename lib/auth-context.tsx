@@ -62,6 +62,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const fetchProfile = async (userId: string) => {
     try {
+      console.log('Fetching profile for userId:', userId)
       const { data, error } = await supabase
         .from('users')
         .select('*')
@@ -69,7 +70,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .single()
 
       if (error) {
-        console.error('Error fetching profile:', error)
+        console.error('Error fetching profile:', {
+          message: error.message,
+          details: error.details,
+          hint: error.hint,
+          code: error.code,
+          userId: userId
+        })
         // If RLS blocks the query, try with service role for admin check
         if (error.message.includes('infinite recursion') || error.message.includes('policy')) {
           console.log('RLS policy issue detected, trying alternative approach...')
@@ -80,6 +87,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // Check if user has admin role in user metadata
             const isAdmin = user.user_metadata?.role === 'admin' || user.app_metadata?.role === 'admin'
             if (isAdmin) {
+              console.log('Creating admin profile for user:', userId)
               // Create a minimal admin profile
               setProfile({
                 id: user.id,
@@ -102,10 +110,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setProfile(null)
         }
       } else {
+        console.log('Profile fetched successfully:', { userId, hasData: !!data })
         setProfile(data)
       }
     } catch (error) {
-      console.error('Error fetching profile:', error)
+      console.error('Error fetching profile (catch block):', {
+        error: error instanceof Error ? error.message : error,
+        stack: error instanceof Error ? error.stack : undefined,
+        userId: userId
+      })
       setProfile(null)
     } finally {
       setLoading(false)
